@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>AI 剪刀石頭布</title>
+<style>
+:root{color-scheme:dark;--bg:#101010;--panel:#1b1b1b;--line:#343434;--muted:#aaa;--white:#f5f5f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--white);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;min-height:100vh}
+main{width:min(100%,560px);margin:auto;padding:20px 16px 32px}
+header{text-align:center;margin:8px 0 20px}
+h1{font-size:27px;margin:0 0 5px;letter-spacing:1px}
+.sub{color:var(--muted);font-size:13px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;margin:12px 0}
+.camera-wrap{position:relative;overflow:hidden;border-radius:13px;background:#050505;aspect-ratio:4/3}
+video,canvas{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;transform:scaleX(-1)}
+#placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#aaa;padding:24px;font-size:14px}
+.status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:10px 2px 0}
+.dot{width:8px;height:8px;border-radius:50%;background:#777}
+.dot.live{background:#eee;box-shadow:0 0 8px #fff}
+.actions{display:flex;gap:10px;margin-top:12px}
+button{border:1px solid #eee;background:#f2f2f2;color:#111;font-weight:700;font-size:15px;border-radius:12px;padding:13px 16px;min-height:48px;flex:1}
+button.secondary{background:transparent;color:#eee;border-color:#555}
+button:disabled{opacity:.45}
+.duel{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center}
+.side{background:#141414;border:1px solid var(--line);border-radius:14px;padding:15px 8px}
+.side small{color:var(--muted)}
+.hand{font-size:46px;min-height:60px;margin:8px 0}
+.name{font-weight:700}
+.score{font-size:25px;font-weight:800;margin-top:6px}
+.result{text-align:center;font-size:22px;font-weight:800;padding:8px 0 2px}
+.hint{color:var(--muted);font-size:13px;line-height:1.6}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.pill{border:1px solid #555;border-radius:999px;padding:5px 10px;font-size:12px;color:#ddd}
+footer{text-align:center;color:#777;font-size:11px;margin-top:18px;line-height:1.6}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>AI 剪刀石頭布</h1>
+  <div class="sub">用手機鏡頭出拳，挑戰電腦</div>
+</header>
+
+<section class="card">
+  <div class="row"><strong>① 手勢辨識鏡頭</strong><span class="pill">後置鏡頭</span></div>
+  <div class="camera-wrap" style="margin-top:12px">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div id="placeholder">按下「開啟鏡頭」<br>將手放在畫面中央，保持完整入鏡</div>
+  </div>
+  <div class="status"><span id="dot" class="dot"></span><span id="status">尚未開啟鏡頭</span></div>
+  <div class="actions">
+    <button id="startBtn">開啟鏡頭</button>
+    <button id="stopBtn" class="secondary" disabled>關閉鏡頭</button>
+  </div>
+</section>
+
+<section class="card">
+  <div class="row"><strong>② 對戰結果</strong><span class="pill" id="round">第 0 回合</span></div>
+  <div class="duel" style="margin-top:12px">
+    <div class="side"><small>玩家</small><div class="hand" id="playerHand">?</div><div class="name" id="playerName">等待出拳</div><div class="score" id="playerScore">0</div></div>
+    <div class="side"><small>電腦</small><div class="hand" id="cpuHand">?</div><div class="name" id="cpuName">等待出拳</div><div class="score" id="cpuScore">0</div></div>
+  </div>
+  <div class="result" id="result">準備好了嗎？</div>
+  <div class="hint" id="detail" style="text-align:center">辨識到手勢後，按下「開始對戰」。</div>
+  <div class="actions">
+    <button id="playBtn" disabled>開始對戰</button>
+    <button id="resetBtn" class="secondary">重設比分</button>
+  </div>
+</section>
+<section class="card">
+  <strong>玩法說明</strong>
+  <p class="hint">✊ 石頭：握拳<br>✌️ 剪刀：只伸出食指與中指<br>✋ 布：五指張開<br><br>將手放在鏡頭前，等待畫面辨識出手勢，再按「開始對戰」。每回合電腦會隨機出拳。</p>
+</section>
+<footer>首次使用需允許瀏覽器存取攝影機。請使用 HTTPS 網址開啟，並保持網路連線以載入手部辨識模型。</footer>
+</main>
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const video=document.getElementById('video'), canvas=document.getElementById('overlay'), ctx=canvas.getContext('2d');
+const statusEl=document.getElementById('status'), dot=document.getElementById('dot'), placeholder=document.getElementById('placeholder');
+const startBtn=document.getElementById('startBtn'), stopBtn=document.getElementById('stopBtn'), playBtn=document.getElementById('playBtn');
+const moves=['石頭','剪刀','布'], emojis={'石頭':'✊','剪刀':'✌️','布':'✋'};
+let stream=null, landmarker=null, running=false, raf=0, currentMove=null, playerScore=0, cpuScore=0, rounds=0, lastVideoTime=-1, busy=false;
+
+function setStatus(s,live=false){statusEl.textContent=s;dot.classList.toggle('live',live)}
+function fingerUp(lm,tip,pip){return lm[tip].y < lm[pip].y}
+function classify(lm){
+  // 以指尖與第二關節的相對位置判斷四指伸直；拇指以 x 軸位置輔助判斷。
+  const index=fingerUp(lm,8,6), middle=fingerUp(lm,12,10), ring=fingerUp(lm,16,14), pinky=fingerUp(lm,20,18);
+  const wrist=lm[0], thumbTip=lm[4], thumbIp=lm[3];
+  const thumb=Math.abs(thumbTip.x-wrist.x)>Math.abs(thumbIp.x-wrist.x)+0.025;
+  const count=[index,middle,ring,pinky].filter(Boolean).length;
+  if(count===0 && !thumb) return '石頭';
+  if(index && middle && !ring && !pinky) return '剪刀';
+  if(index && middle && ring && pinky) return '布';
+  return null;
+}
+async function initModel(){
+  if(landmarker)return;
+  setStatus('正在載入 AI 手部辨識模型…');
+  const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  landmarker=await HandLandmarker.createFromOptions(vision,{
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},
+    runningMode:'VIDEO',numHands:1
+  });
+}
+async function startCamera(){
+  try{
+    startBtn.disabled=true;
+    await initModel();
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    video.srcObject=stream; await video.play();
+    canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+    placeholder.style.display='none';running=true;stopBtn.disabled=false;
+    setStatus('鏡頭已開啟，請將手放入畫面',true); loop();
+  }catch(e){
+    console.error(e);
+    let msg='無法開啟鏡頭：'+(e.message||e);
+    if(!navigator.mediaDevices?.getUserMedia)msg='瀏覽器不支援攝影機，或目前不是 HTTPS 網址。';
+    setStatus(msg);startBtn.disabled=false;
+  }
+}
+function loop(){
+  if(!running)return;
+  if(video.readyState>=2 && video.currentTime!==lastVideoTime){
+    lastVideoTime=video.currentTime;
+    const result=landmarker.detectForVideo(video,performance.now());
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    currentMove=null;
+    if(result.landmarks?.length){
+      const lm=result.landmarks[0];
+      currentMove=classify(lm);
+      // 簡單繪製手部關節點
+      ctx.fillStyle='#ffffff';
+      for(const p of lm){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,Math.max(3,canvas.width/180),0,Math.PI*2);ctx.fill()}
+      if(currentMove){setStatus('辨識結果：'+currentMove,true);playBtn.disabled=false;}
+      else{setStatus('偵測到手部，請比出清楚的✊、✌️或✋',true);playBtn.disabled=true;}
+    }else{setStatus('尚未偵測到手，請將手放入畫面',true);playBtn.disabled=true;}
+  }
+  raf=requestAnimationFrame(loop);
+}
+function stopCamera(){
+  running=false;cancelAnimationFrame(raf);
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+  video.srcObject=null;ctx.clearRect(0,0,canvas.width,canvas.height);
+  currentMove=null;playBtn.disabled=true;stopBtn.disabled=true;startBtn.disabled=false;placeholder.style.display='grid';
+  setStatus('鏡頭已關閉');
+}
+function play(){
+  if(!currentMove)return;
+  const player=currentMove,cpu=moves[Math.floor(Math.random()*3)];
+  rounds++;
+  document.getElementById('playerHand').textContent=emojis[player];
+  document.getElementById('cpuHand').textContent=emojis[cpu];
+  document.getElementById('playerName').textContent=player;
+  document.getElementById('cpuName').textContent=cpu;
+  let message;
+  if(player===cpu)message='平手！';
+  else if((player==='石頭'&&cpu==='剪刀')||(player==='剪刀'&&cpu==='布')||(player==='布'&&cpu==='石頭')){playerScore++;message='你贏了！';}
+  else{cpuScore++;message='電腦獲勝！';}
+  document.getElementById('playerScore').textContent=playerScore;
+  document.getElementById('cpuScore').textContent=cpuScore;
+  document.getElementById('result').textContent=message;
+  document.getElementById('detail').textContent=`玩家出${player}，電腦出${cpu}。`;
+  document.getElementById('round').textContent=`第 ${rounds} 回合`;
+}
+function reset(){
+  playerScore=0;cpuScore=0;rounds=0;
+  document.getElementById('playerScore').textContent='0';document.getElementById('cpuScore').textContent='0';
+  document.getElementById('round').textContent='第 0 回合';
+  document.getElementById('playerHand').textContent='?';document.getElementById('cpuHand').textContent='?';
+  document.getElementById('playerName').textContent='等待出拳';document.getElementById('cpuName').textContent='等待出拳';
+  document.getElementById('result').textContent='準備好了嗎？';document.getElementById('detail').textContent='辨識到手勢後，按下「開始對戰」。';
+}
+startBtn.addEventListener('click',startCamera);stopBtn.addEventListener('click',stopCamera);playBtn.addEventListener('click',play);document.getElementById('resetBtn').addEventListener('click',reset);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)stopCamera()});
+</script>
+</body>
+</html>
